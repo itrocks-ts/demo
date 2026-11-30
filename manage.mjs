@@ -21,7 +21,7 @@ function npm(args, cwd = root) {
 function packageName(value) {
 	const name = value?.replace(/^@itrocks\//, '')
 	if (!name || !/^[a-z0-9][a-z0-9._-]*$/.test(name) || ['demo', 'node_modules'].includes(name)) {
-		throw new Error(`Nom de package invalide : ${value ?? '(manquant)'}`)
+		throw new Error(`Invalid package name: ${value ?? '(missing)'}`)
 	}
 	return name
 }
@@ -29,7 +29,7 @@ function packageName(value) {
 function demoDirectory(repository) {
 	const directory = join(repository, 'demo')
 	if (!lstatSync(join(directory, 'index.html'), { throwIfNoEntry: false })?.isFile()) {
-		throw new Error(`${repository} doit contenir demo/index.html`)
+		throw new Error(`${repository} must contain demo/index.html`)
 	}
 	return directory
 }
@@ -45,12 +45,13 @@ function syncRepository(name) {
 	}
 	else {
 		const gitValue = args => run('git', ['-C', repository, ...args], { stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8' }).trim()
-		if (!lstatSync(repository).isDirectory()
-			|| gitValue(['rev-parse', '--show-toplevel']) !== realpathSync(repository)
-			|| gitValue(['config', '--get', 'remote.origin.url']) !== url) {
-			throw new Error(`${repository} existe déjà et ne correspond pas au clone de ${url}`)
+		const isRepository = lstatSync(repository).isDirectory()
+			&& gitValue(['rev-parse', '--show-toplevel']) === realpathSync(repository)
+		const isSubmodule = isRepository && gitValue(['rev-parse', '--show-superproject-working-tree']) === root
+		if (!isRepository || (!isSubmodule && gitValue(['config', '--get', 'remote.origin.url']) !== url)) {
+			throw new Error(`${repository} already exists and is not a clone of ${url}`)
 		}
-		run('git', ['-C', repository, 'pull', '--ff-only', 'origin'])
+		if (!isSubmodule) run('git', ['-C', repository, 'pull', '--ff-only', 'origin'])
 	}
 	return demoDirectory(repository)
 }
@@ -62,7 +63,7 @@ async function sharedDependencies(demos) {
 		for (const group of groups) {
 			for (const [dependency, version] of Object.entries(manifest[group] ?? {})) {
 				if (/^(?:file:|link:|workspace:|\.{1,2}[/\\]|[/\\])/.test(version)) {
-					throw new Error(`${name} : ${dependency}@${version} doit être installable depuis le catalogue`)
+					throw new Error(`${name} requires ${dependency}@${version}, which must be installable from the catalogue directory`)
 				}
 				const previous = entries.get(dependency)
 				if (!previous) {
@@ -77,7 +78,7 @@ async function sharedDependencies(demos) {
 						previous.source = name
 					}
 					else if (!comparable || !semver.subset(previous.version, version)) {
-						throw new Error(`${dependency} : alignez ${previous.version} (${previous.source}) et ${version} (${name})`)
+						throw new Error(`Align the version requirements for ${dependency}: ${previous.version} (${previous.source}) and ${version} (${name})`)
 					}
 				}
 				if (groups.indexOf(group) < groups.indexOf(previous.group)) previous.group = group
@@ -95,7 +96,7 @@ function buildDemo({ directory, manifest }) {
 	const existing = lstatSync(link, { throwIfNoEntry: false })
 	if (!existing) symlinkSync(relative(directory, modulesPath), link, 'junction')
 	else if (!existing.isSymbolicLink() || resolve(directory, readlinkSync(link)) !== modulesPath) {
-		throw new Error(`Déplacez ${link} pour utiliser les dépendances communes`)
+		throw new Error(`Move ${link} aside to use the shared dependencies`)
 	}
 	const excludes = run('git', ['-C', directory, 'rev-parse', '--path-format=absolute', '--git-path', 'info/exclude'], {
 		stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8'
@@ -133,7 +134,7 @@ async function manage(action, requestedName) {
 		mkdirSync(work)
 	}
 	catch (error) {
-		if (error.code === 'EEXIST') throw new Error(`Une synchronisation est déjà en cours (${work})`)
+		if (error.code === 'EEXIST') throw new Error(`Synchronization is already in progress (${work})`)
 		throw error
 	}
 	try {
@@ -154,20 +155,22 @@ async function manage(action, requestedName) {
 		const after = JSON.stringify(manifest, null, '\t') + '\n'
 		const changed = after !== before
 		const lockfile = changed && existsSync(lockfilePath) ? readFileSync(lockfilePath) : null
+		const cleanInstall = action === 'sync' && process.env.npm_command === 'ci'
+		let completed = false
 		if (changed) replaceFile(manifestPath, after)
 		try {
 			if (changed || action === 'add') npm(['install'])
 			if (action === 'update') npm(['update'])
 			for (const demo of demos) buildDemo(demo)
-			renderIndex(manifest.demos)
+			if (!cleanInstall) renderIndex(manifest.demos)
+			completed = true
 		}
-		catch (error) {
-			if (changed) {
+		finally {
+			if (changed && (cleanInstall || !completed)) {
 				replaceFile(manifestPath, before)
 				if (lockfile) replaceFile(lockfilePath, lockfile)
 				else rmSync(lockfilePath, { force: true })
 			}
-			throw error
 		}
 	}
 	finally {

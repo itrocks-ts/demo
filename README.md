@@ -1,21 +1,27 @@
-# Démos it.rocks
+# it.rocks demos
 
-`@itrocks/demo` est le catalogue des démos des packages it.rocks. Il est privé au sens de npm (`private: true`) et utilise Git, Node.js 24 ou supérieur et npm.
+`@itrocks/demo` is the demo catalogue for it.rocks packages. The catalogue is marked as private in npm (`private: true`) and requires Git, Node.js 24 or later, and npm.
 
-Depuis ce dossier, lancez `npm install` pour installer les dépendances communes, cloner ou mettre à jour les démos et les compiler. Servez ensuite ce dossier en HTTP et ouvrez `index.html`. Le menu charge la démo sélectionnée dans l’iframe.
+Run `npm install` from this directory to install the shared dependencies, clone or update the demo repositories, and build the demos. Then serve this directory over HTTP and open `index.html`. The menu loads the selected demo in the iframe.
 
-## Ajouter une démo
+## Add a demo
 
 ```sh
 npm run add -- edit-components
 ```
 
-La commande récupère `https://github.com/itrocks-ts/<package>.git` dans `<package>/`. Le dépôt doit avoir un point d’entrée `demo/index.html`. S’il fournit un `demo/package.json`, ses `dependencies`, `devDependencies` et `optionalDependencies` sont regroupées dans le `package.json` du catalogue. Pour une dépendance commune, utilisez la même spécification ou des plages de versions dont l’une est incluse dans l’autre. Les dépendances doivent être installables sans chemin relatif au dépôt.
+The command fetches `https://github.com/itrocks-ts/<package>.git` into `<package>/`. The repository must have a `demo/index.html` entry point. If it provides a `demo/package.json`, the catalogue merges its `dependencies`, `devDependencies`, and `optionalDependencies` into its own `package.json`. For a shared dependency, use the same version specifier or version ranges where one is a subset of the other. Dependencies must be installable without paths relative to the demo repository.
 
-Le script `build` de chaque démo est lancé depuis son dossier `demo/` après l’installation. Son `node_modules` pointe vers celui du catalogue. La commande ajoute aussi le lien au menu par ordre alphabétique. Versionnez `package.json`, `package-lock.json` et `index.html` lorsque la liste ou les dépendances changent. Les clones et les dépendances installées sont ignorés par Git.
+After installation, the catalogue runs each demo’s `build` script from its `demo/` directory, if the script is defined. The demo’s `node_modules` links to the catalogue’s `node_modules`. The command also adds the demo link to the menu in alphabetical order. Commit `package.json`, `package-lock.json`, and `index.html` when the demo list or dependencies change. Git ignores the cloned repositories and installed dependencies.
 
-## Mettre à jour
+## Update demos
 
-`npm run update` synchronise tous les dépôts en avance rapide, recalcule les dépendances communes, les met à jour dans leurs plages déclarées et recompile les démos.
+`npm run update` synchronizes all demo repositories using fast-forward-only pulls, recalculates the shared dependencies, updates them within their declared ranges, and rebuilds the demos.
 
-`npm update` lance aussi la synchronisation lorsque npm modifie `node_modules`. Utilisez `npm run update` pour récupérer les nouveautés Git même quand les modules npm sont déjà à jour.
+`npm update` also triggers synchronization when npm changes `node_modules`. Use `npm run update` to pull Git changes even when the npm dependencies are already up to date.
+
+## Deploy the catalogue
+
+Initialize the site's Git submodules recursively, then run `npm ci --include=dev` in this directory. The install builds the demos listed in `package.json` and uses the pinned checkout for any demo tracked as a Git submodule.
+
+Use `git submodule add --force <repository-url> <package>` to track a demo as a submodule. The catalogue ignores package directories by default.

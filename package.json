@@ -12,9 +12,11 @@
 		"update": "node manage.mjs update"
 	},
 	"demos": [
-		"edit-components"
+		"edit-components",
+		"table"
 	],
 	"dependencies": {
+		"@itrocks/contenteditable": "latest",
 		"@itrocks/plugin": "latest",
 		"@itrocks/table": "latest",
 		"prismjs": "^1.30.0"

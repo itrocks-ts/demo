@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="fr">
+<html lang="en">
 <head>
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
-	<title>Démos it.rocks</title>
+	<title>it.rocks demos</title>
 	<style>
 		* { box-sizing: border-box }
 		body {
@@ -44,15 +44,16 @@
 	</style>
 </head>
 <body>
-	<nav aria-label="Démos des packages">
+	<nav aria-label="Package demos">
 		<a class="brand" href="/"><img src="it.rocks.svg" alt="it.rocks TypeScript"></a>
 		<ul>
 			<!-- demos:start -->
-			<li><a href="edit-components/demo/" target="demo" aria-current="true">edit-components</a></li>
+			<li><a href="./edit-components/demo/" target="demo" aria-current="true">edit-components</a></li>
+			<li><a href="./table/demo/" target="demo">table</a></li>
 			<!-- demos:end -->
 		</ul>
 	</nav>
-	<iframe name="demo" title="Démo du package sélectionné" src="edit-components/demo/"></iframe>
+	<iframe name="demo" title="Selected package demo" src="./edit-components/demo/"></iframe>
 	<script>
 		document.querySelector('nav ul').addEventListener('click', event => {
 			const link = event.target.closest('a')
