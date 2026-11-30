@@ -1,0 +1,184 @@
+import { execFileSync } from 'node:child_process'
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { dirname, join, relative, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const root = dirname(fileURLToPath(import.meta.url))
+const manifestPath = join(root, 'package.json')
+const lockfilePath = join(root, 'package-lock.json')
+const modulesPath = join(root, 'node_modules')
+const work = join(root, '.demo-sync')
+const skip = 'ITROCKS_DEMO_SKIP_SYNC'
+
+function run(command, args, options) {
+	return execFileSync(command, args, { stdio: 'inherit', ...options })
+}
+
+function npm(args, cwd = root) {
+	run(process.execPath, [process.env.npm_execpath, ...args], { cwd, env: { ...process.env, [skip]: '1' } })
+}
+
+function packageName(value) {
+	const name = value?.replace(/^@itrocks\//, '')
+	if (!name || !/^[a-z0-9][a-z0-9._-]*$/.test(name) || ['demo', 'node_modules'].includes(name)) {
+		throw new Error(`Nom de package invalide : ${value ?? '(manquant)'}`)
+	}
+	return name
+}
+
+function demoDirectory(repository) {
+	const directory = join(repository, 'demo')
+	if (!lstatSync(join(directory, 'index.html'), { throwIfNoEntry: false })?.isFile()) {
+		throw new Error(`${repository} doit contenir demo/index.html`)
+	}
+	return directory
+}
+
+function syncRepository(name) {
+	const repository = join(root, name)
+	const url = `https://github.com/itrocks-ts/${name}.git`
+	if (!lstatSync(repository, { throwIfNoEntry: false })) {
+		const temporary = join(work, name)
+		run('git', ['clone', '--', url, temporary])
+		demoDirectory(temporary)
+		renameSync(temporary, repository)
+	}
+	else {
+		const gitValue = args => run('git', ['-C', repository, ...args], { stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8' }).trim()
+		if (!lstatSync(repository).isDirectory()
+			|| gitValue(['rev-parse', '--show-toplevel']) !== realpathSync(repository)
+			|| gitValue(['config', '--get', 'remote.origin.url']) !== url) {
+			throw new Error(`${repository} existe déjà et ne correspond pas au clone de ${url}`)
+		}
+		run('git', ['-C', repository, 'pull', '--ff-only', 'origin'])
+	}
+	return demoDirectory(repository)
+}
+
+async function sharedDependencies(demos) {
+	const groups = ['dependencies', 'devDependencies', 'optionalDependencies']
+	const entries = new Map([['semver', { version: '^7.7.3', group: 'devDependencies', source: '@itrocks/demo' }]])
+	for (const { name, manifest } of demos) {
+		for (const group of groups) {
+			for (const [dependency, version] of Object.entries(manifest[group] ?? {})) {
+				if (/^(?:file:|link:|workspace:|\.{1,2}[/\\]|[/\\])/.test(version)) {
+					throw new Error(`${name} : ${dependency}@${version} doit être installable depuis le catalogue`)
+				}
+				const previous = entries.get(dependency)
+				if (!previous) {
+					entries.set(dependency, { version, group, source: name })
+					continue
+				}
+				if (version !== previous.version) {
+					const { default: semver } = await import('semver')
+					const comparable = semver.validRange(version) && semver.validRange(previous.version)
+					if (comparable && semver.subset(version, previous.version)) {
+						previous.version = version
+						previous.source = name
+					}
+					else if (!comparable || !semver.subset(previous.version, version)) {
+						throw new Error(`${dependency} : alignez ${previous.version} (${previous.source}) et ${version} (${name})`)
+					}
+				}
+				if (groups.indexOf(group) < groups.indexOf(previous.group)) previous.group = group
+			}
+		}
+	}
+	const names = [...entries.keys()].sort()
+	return Object.fromEntries(groups.map(group => [group, Object.fromEntries(names
+		.filter(name => entries.get(name).group === group)
+		.map(name => [name, entries.get(name).version]))]))
+}
+
+function buildDemo({ directory, manifest }) {
+	const link = join(directory, 'node_modules')
+	const existing = lstatSync(link, { throwIfNoEntry: false })
+	if (!existing) symlinkSync(relative(directory, modulesPath), link, 'junction')
+	else if (!existing.isSymbolicLink() || resolve(directory, readlinkSync(link)) !== modulesPath) {
+		throw new Error(`Déplacez ${link} pour utiliser les dépendances communes`)
+	}
+	const excludes = run('git', ['-C', directory, 'rev-parse', '--path-format=absolute', '--git-path', 'info/exclude'], {
+		stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8'
+	}).trim()
+	const localExcludes = existsSync(excludes) ? readFileSync(excludes, 'utf8') : ''
+	if (!localExcludes.split(/\r?\n/).includes('/demo/node_modules')) {
+		appendFileSync(excludes, '\n/demo/node_modules\n')
+	}
+	if (manifest.scripts?.build) npm(['run', 'build'], directory)
+}
+
+function replaceFile(path, contents) {
+	const temporary = join(work, relative(root, path))
+	writeFileSync(temporary, contents)
+	renameSync(temporary, path)
+}
+
+function renderIndex(names) {
+	const path = join(root, 'index.html')
+	const before = readFileSync(path, 'utf8')
+	const links = names.map((name, index) => {
+		const current = index === 0 ? ' aria-current="true"' : ''
+		return `\t\t\t<li><a href="./${name}/demo/" target="demo"${current}>${name}</a></li>`
+	})
+	const source = names[0] ? `./${names[0]}/demo/` : 'about:blank'
+	const after = before.replace(/(<!-- demos:start -->\n)[\s\S]*?(\t+<!-- demos:end -->)/, `$1${links.join('\n')}\n$2`)
+		.replace(/(<iframe [^>]*\bsrc=")[^"]*(")/, `$1${source}$2`)
+	if (after !== before) replaceFile(path, after)
+}
+
+async function manage(action, requestedName) {
+	if (process.env[skip] === '1' || (action === 'dependencies' && process.env.npm_command !== 'update')) return
+	const addition = action === 'add' ? packageName(requestedName) : null
+	try {
+		mkdirSync(work)
+	}
+	catch (error) {
+		if (error.code === 'EEXIST') throw new Error(`Une synchronisation est déjà en cours (${work})`)
+		throw error
+	}
+	try {
+		const before = readFileSync(manifestPath, 'utf8')
+		const manifest = JSON.parse(before)
+		const names = new Set(manifest.demos.map(packageName))
+		if (addition) names.add(addition)
+		manifest.demos = [...names].sort()
+		const demos = manifest.demos.map(name => {
+			const directory = syncRepository(name)
+			const path = join(directory, 'package.json')
+			return { name, directory, manifest: existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {} }
+		})
+		for (const [group, dependencies] of Object.entries(await sharedDependencies(demos))) {
+			if (Object.keys(dependencies).length) manifest[group] = dependencies
+			else delete manifest[group]
+		}
+		const after = JSON.stringify(manifest, null, '\t') + '\n'
+		const changed = after !== before
+		const lockfile = changed && existsSync(lockfilePath) ? readFileSync(lockfilePath) : null
+		if (changed) replaceFile(manifestPath, after)
+		try {
+			if (changed || action === 'add') npm(['install'])
+			if (action === 'update') npm(['update'])
+			for (const demo of demos) buildDemo(demo)
+			renderIndex(manifest.demos)
+		}
+		catch (error) {
+			if (changed) {
+				replaceFile(manifestPath, before)
+				if (lockfile) replaceFile(lockfilePath, lockfile)
+				else rmSync(lockfilePath, { force: true })
+			}
+			throw error
+		}
+	}
+	finally {
+		rmSync(work, { force: true, recursive: true })
+	}
+}
+
+try {
+	await manage(process.argv[2], process.argv[3])
+}
+catch (error) {
+	console.error(error.message)
+	process.exitCode = 1
+}

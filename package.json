@@ -1,0 +1,29 @@
+{
+	"name": "@itrocks/demo",
+	"version": "0.0.0",
+	"private": true,
+	"engines": {
+		"node": ">=24"
+	},
+	"scripts": {
+		"add": "node manage.mjs add",
+		"dependencies": "node manage.mjs dependencies",
+		"postinstall": "node manage.mjs sync",
+		"update": "node manage.mjs update"
+	},
+	"demos": [
+		"edit-components"
+	],
+	"dependencies": {
+		"@itrocks/plugin": "latest",
+		"@itrocks/table": "latest",
+		"prismjs": "^1.30.0"
+	},
+	"devDependencies": {
+		"@types/prismjs": "^1.26.6",
+		"esbuild": "^0.28.2",
+		"sass": "^1.108.2",
+		"semver": "^7.7.3",
+		"typescript": "^7.0.2"
+	}
+}
