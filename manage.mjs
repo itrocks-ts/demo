@@ -117,13 +117,8 @@ function replaceFile(path, contents) {
 function renderIndex(names) {
 	const path = join(root, 'index.html')
 	const before = readFileSync(path, 'utf8')
-	const links = names.map((name, index) => {
-		const current = index === 0 ? ' aria-current="true"' : ''
-		return `\t\t\t<li><a href="./${name}/demo/" target="demo"${current}>${name}</a></li>`
-	})
-	const source = names[0] ? `./${names[0]}/demo/` : 'about:blank'
+	const links = names.map(name => `\t\t\t<li><a href="#${name}">${name}</a></li>`)
 	const after = before.replace(/(<!-- demos:start -->\n)[\s\S]*?(\t+<!-- demos:end -->)/, `$1${links.join('\n')}\n$2`)
-		.replace(/(<iframe [^>]*\bsrc=")[^"]*(")/, `$1${source}$2`)
 	if (after !== before) replaceFile(path, after)
 }
 

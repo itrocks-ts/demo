@@ -45,22 +45,60 @@
 </head>
 <body>
 	<nav aria-label="Package demos">
-		<a class="brand" href="/"><img src="it.rocks.svg" alt="it.rocks TypeScript"></a>
+		<a class="brand" href=".."><img src="it.rocks.svg" alt="it.rocks TypeScript"></a>
 		<ul>
 			<!-- demos:start -->
-			<li><a href="./edit-components/demo/" target="demo" aria-current="true">edit-components</a></li>
-			<li><a href="./table/demo/" target="demo">table</a></li>
+			<li><a href="#edit-components">edit-components</a></li>
+			<li><a href="#table">table</a></li>
 			<!-- demos:end -->
 		</ul>
 	</nav>
-	<iframe name="demo" title="Selected package demo" src="./edit-components/demo/"></iframe>
+	<iframe title="Selected package demo"></iframe>
 	<script>
+		const frame = document.querySelector('iframe')
+		const links = Array.from(document.querySelectorAll('nav ul a'))
+		const menuUrl = new URL(location.href)
+		menuUrl.search = ''
+		for (const link of links) link.href = new URL(link.hash, menuUrl).href
+		const demoRoot = new URL(menuUrl)
+		if (demoRoot.pathname.endsWith('/demo')) demoRoot.pathname += '/'
+		let current
+		let currentSearch
+
+		function loadDemo() {
+			const link = links.find(link => link.hash === location.hash) ?? links[0]
+			if (!link) return
+			if (location.hash !== link.hash) history.replaceState(history.state, '', link.hash)
+			if (link === current && location.search === currentSearch) return
+			current?.removeAttribute('aria-current')
+			link.setAttribute('aria-current', 'true')
+			current = link
+			currentSearch = location.search
+			const url = new URL(`./${link.hash.slice(1)}/demo/`, demoRoot)
+			url.search = currentSearch
+			frame.contentWindow.location.replace(url.href)
+		}
+
 		document.querySelector('nav ul').addEventListener('click', event => {
 			const link = event.target.closest('a')
 			if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
-			event.currentTarget.querySelector('[aria-current]')?.removeAttribute('aria-current')
-			link.setAttribute('aria-current', 'true')
+			event.preventDefault()
+			if (link === current) return
+			history.pushState(null, '', link.href)
+			loadDemo()
 		})
+
+		frame.addEventListener('demo-variant', ({ detail }) => {
+			if (detail.hash !== location.hash) return
+			const url = new URL(location.href)
+			url.search = detail.search
+			history.replaceState(history.state, '', url)
+			currentSearch = url.search
+		})
+
+		window.addEventListener('hashchange', loadDemo)
+		window.addEventListener('popstate', loadDemo)
+		loadDemo()
 	</script>
 </body>
 </html>
