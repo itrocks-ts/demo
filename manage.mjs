@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -15,7 +15,11 @@ function run(command, args, options) {
 }
 
 function npm(args, cwd = root) {
-	run(process.execPath, [process.env.npm_execpath, ...args], { cwd, env: { ...process.env, [skip]: '1' } })
+	run(process.execPath, [process.env.npm_execpath, ...args], npmOptions(cwd))
+}
+
+function npmOptions(cwd) {
+	return { cwd, env: { ...process.env, [skip]: '1' }, stdio: 'inherit' }
 }
 
 function packageName(value) {
@@ -53,14 +57,31 @@ function syncRepository(name) {
 		}
 		if (!isSubmodule) run('git', ['-C', repository, 'pull', '--ff-only', 'origin'])
 	}
-	return demoDirectory(repository)
+	return repository
 }
 
+function readManifest(directory) {
+	const path = join(directory, 'package.json')
+	return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {}
+}
+
+function readDemo(name, repository) {
+	const directory = demoDirectory(repository)
+	return { name, repository, directory, manifest: readManifest(directory), rootManifest: readManifest(repository) }
+}
+
+function demoScript(demo, action) {
+	const rootScript = `${action}:demo`
+	if (demo.rootManifest.scripts?.[rootScript]) return { script: rootScript, cwd: demo.repository }
+	if (demo.manifest.scripts?.[action]) return { script: action, cwd: demo.directory }
+}
+
+const dependencyGroups = ['dependencies', 'devDependencies', 'optionalDependencies']
+
 async function sharedDependencies(demos) {
-	const groups = ['dependencies', 'devDependencies', 'optionalDependencies']
 	const entries = new Map([['semver', { version: '^7.7.3', group: 'devDependencies', source: '@itrocks/demo' }]])
 	for (const { name, manifest } of demos) {
-		for (const group of groups) {
+		for (const group of dependencyGroups) {
 			for (const [dependency, version] of Object.entries(manifest[group] ?? {})) {
 				if (/^(?:file:|link:|workspace:|\.{1,2}[/\\]|[/\\])/.test(version)) {
 					throw new Error(`${name} requires ${dependency}@${version}, which must be installable from the catalogue directory`)
@@ -81,17 +102,17 @@ async function sharedDependencies(demos) {
 						throw new Error(`Align the version requirements for ${dependency}: ${previous.version} (${previous.source}) and ${version} (${name})`)
 					}
 				}
-				if (groups.indexOf(group) < groups.indexOf(previous.group)) previous.group = group
+				if (dependencyGroups.indexOf(group) < dependencyGroups.indexOf(previous.group)) previous.group = group
 			}
 		}
 	}
 	const names = [...entries.keys()].sort()
-	return Object.fromEntries(groups.map(group => [group, Object.fromEntries(names
+	return Object.fromEntries(dependencyGroups.map(group => [group, Object.fromEntries(names
 		.filter(name => entries.get(name).group === group)
 		.map(name => [name, entries.get(name).version]))]))
 }
 
-function buildDemo({ directory, manifest }) {
+function linkSharedDependencies(directory) {
 	const link = join(directory, 'node_modules')
 	const existing = lstatSync(link, { throwIfNoEntry: false })
 	if (!existing) symlinkSync(relative(directory, modulesPath), link, 'junction')
@@ -105,7 +126,38 @@ function buildDemo({ directory, manifest }) {
 	if (!localExcludes.split(/\r?\n/).includes('/demo/node_modules')) {
 		appendFileSync(excludes, '\n/demo/node_modules\n')
 	}
-	if (manifest.scripts?.build) npm(['run', 'build'], directory)
+}
+
+function buildDemo(demo) {
+	const build = demoScript(demo, 'build')
+	const start = demoScript(demo, 'start')
+	const usesRoot = [build, start].some(command => command?.cwd === demo.repository)
+	if (!usesRoot || dependencyGroups.some(group => Object.keys(demo.manifest[group] ?? {}).length)) {
+		linkSharedDependencies(demo.directory)
+	}
+	if (usesRoot) {
+		const install = existsSync(join(demo.repository, 'package-lock.json')) ? 'ci' : 'install'
+		npm([install, '--include=dev'], demo.repository)
+	}
+	if (build) npm(['run', build.script], build.cwd)
+}
+
+function startDemos() {
+	const { demos } = readManifest(root)
+	for (const value of demos) {
+		const name = packageName(value)
+		const command = demoScript(readDemo(name, join(root, name)), 'start')
+		if (!command) continue
+		const child = spawn(process.execPath, [process.env.npm_execpath, 'run', command.script], npmOptions(command.cwd))
+		child.once('error', error => {
+			console.error(`${name}: ${error.message}`)
+			process.exit(1)
+		})
+		child.once('exit', (code, signal) => {
+			console.error(`${name}: ${command.script} stopped (${signal ?? `exit ${code}`})`)
+			process.exit(1)
+		})
+	}
 }
 
 function replaceFile(path, contents) {
@@ -124,6 +176,7 @@ function renderIndex(names) {
 
 async function manage(action, requestedName) {
 	if (process.env[skip] === '1' || (action === 'dependencies' && process.env.npm_command !== 'update')) return
+	if (action === 'start') return startDemos()
 	const addition = action === 'add' ? packageName(requestedName) : null
 	try {
 		mkdirSync(work)
@@ -138,11 +191,7 @@ async function manage(action, requestedName) {
 		const names = new Set(manifest.demos.map(packageName))
 		if (addition) names.add(addition)
 		manifest.demos = [...names].sort()
-		const demos = manifest.demos.map(name => {
-			const directory = syncRepository(name)
-			const path = join(directory, 'package.json')
-			return { name, directory, manifest: existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {} }
-		})
+		const demos = manifest.demos.map(name => readDemo(name, syncRepository(name)))
 		for (const [group, dependencies] of Object.entries(await sharedDependencies(demos))) {
 			if (Object.keys(dependencies).length) manifest[group] = dependencies
 			else delete manifest[group]

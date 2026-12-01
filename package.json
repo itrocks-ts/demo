@@ -9,10 +9,12 @@
 		"add": "node manage.mjs add",
 		"dependencies": "node manage.mjs dependencies",
 		"postinstall": "node manage.mjs sync",
+		"start": "node manage.mjs start",
 		"update": "node manage.mjs update"
 	},
 	"demos": [
 		"edit-components",
+		"sync",
 		"table"
 	],
 	"dependencies": {
